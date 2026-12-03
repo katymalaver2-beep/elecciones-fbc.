@@ -4,10 +4,10 @@
   <div class="hero-left">
     <div class="pill-red">JORNADA DE VOTACIÓN</div>
     <h1>{{ election_title }}</h1>
-    <p class="hero-text">Ingresa tu número de DNI para acceder de forma privada a la cédula de votación.</p>
+    <p class="hero-text">Ingresa tu DNI o código de estudiante para acceder de forma privada a la cédula de votación.</p>
 
     <div class="hero-steps">
-      <div><strong>1</strong><span>Ingresa tu DNI</span></div>
+      <div><strong>1</strong><span>Ingresa tu DNI o código</span></div>
       <div><strong>2</strong><span>Selecciona una lista</span></div>
       <div><strong>3</strong><span>Emite tu voto</span></div>
     </div>
@@ -23,8 +23,8 @@
     {% else %}
     <form action="/identify" method="post" class="identify-card" autocomplete="off">
       <div class="field dni-field">
-        <label for="dni">Número de DNI</label>
-        <input id="dni" name="dni" type="text" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" minlength="8" placeholder="Ingresa los 8 dígitos" required autofocus autocomplete="off">
+        <label for="dni">DNI o código de estudiante</label>
+        <input id="dni" name="dni" type="text" inputmode="numeric" pattern="(?:[0-9]{8}|[0-9]{14})" maxlength="14" minlength="8" placeholder="DNI (8 dígitos) o código (14 dígitos)" required autofocus autocomplete="off">
         <small class="input-help">Tu nombre no se mostrará públicamente. El sistema solo valida que pertenezcas al padrón y que aún no hayas votado.</small>
       </div>
       <button class="btn btn-primary btn-large" type="submit">INGRESAR A LA VOTACIÓN</button>
@@ -37,14 +37,14 @@
       <h3>Privacidad del voto</h3>
       <ul>
         <li>No se muestra ninguna lista pública de estudiantes.</li>
-        <li>El sistema registra quién participó, pero no vincula el DNI con la opción elegida.</li>
-        <li>Una vez emitido el voto, ese DNI no puede volver a votar.</li>
+        <li>El sistema registra quién participó, pero no vincula el DNI o código con la opción elegida.</li>
+        <li>Una vez emitido el voto, ese DNI o código no puede volver a votar.</li>
       </ul>
     </div>
     <div class="info-card soft">
       <h3>Antes de votar</h3>
       <ul>
-        <li>Digita tu DNI completo de 8 dígitos.</li>
+        <li>Digita tu DNI de 8 dígitos o tu código de estudiante de 14 dígitos.</li>
         <li>Marca solo una opción en la cédula.</li>
         <li>Revisa tu elección antes de presionar “Emitir voto”.</li>
       </ul>
@@ -53,6 +53,6 @@
 </section>
 <script>
 const dniInput=document.getElementById('dni');
-if(dniInput){dniInput.addEventListener('input',()=>{dniInput.value=dniInput.value.replace(/\D/g,'').slice(0,8);});}
+if(dniInput){dniInput.addEventListener('input',()=>{dniInput.value=dniInput.value.replace(/\D/g,'').slice(0,14);});}
 </script>
 {% endblock %}

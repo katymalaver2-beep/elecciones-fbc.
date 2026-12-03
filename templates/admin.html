@@ -163,7 +163,7 @@
 
 <section id="padron" class="admin-card">
   <div class="section-header"><h2>Padrón de estudiantes</h2></div>
-  <p class="muted">Columnas obligatorias: <strong>dni</strong> y <strong>apellidos_nombres</strong>. Puedes añadir <strong>grado</strong> y <strong>seccion</strong> de forma opcional para conservar estadísticas por aula. El estudiante solo accederá digitando su DNI.</p>
+  <p class="muted">Columnas obligatorias: <strong>dni</strong> y <strong>apellidos_nombres</strong>. Puedes añadir <strong>grado</strong> y <strong>seccion</strong> de forma opcional para conservar estadísticas por aula. En <strong>dni</strong> se admite un DNI de 8 dígitos o un código de estudiante de 14 dígitos. El estudiante accederá digitando ese identificador.</p>
   <form class="form-panel" method="post" action="/admin/roster/upload" enctype="multipart/form-data">
     <div class="form-grid">
       <div class="field"><label>Archivo</label><input type="file" name="roster" accept=".csv,.xlsx" required></div>
