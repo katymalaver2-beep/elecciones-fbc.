@@ -7,6 +7,7 @@
     <p class="hero-text">Monitoreo, configuración y resultados del proceso electoral escolar.</p>
   </div>
   <div class="admin-actions">
+    <button class="btn btn-light" type="button" onclick="location.reload()">Actualizar datos</button>
     <a class="btn btn-light" href="/">Pantalla de votación</a>
     <a class="btn btn-dark" href="/admin/logout">Cerrar sesión</a>
   </div>
@@ -187,7 +188,8 @@
     <h3>Cambiar contraseña</h3>
     <div class="form-grid">
       <div class="field"><label>Contraseña actual</label><input type="password" name="current_password" required></div>
-      <div class="field"><label>Nueva contraseña</label><input type="password" name="new_password" minlength="8" required></div>
+      <div class="field"><label>Nueva contraseña</label><input type="password" name="new_password" minlength="8" required autocomplete="new-password"></div>
+      <div class="field"><label>Confirmar nueva contraseña</label><input type="password" name="confirm_password" minlength="8" required autocomplete="new-password"></div>
     </div>
     <button class="btn btn-dark" type="submit">ACTUALIZAR CONTRASEÑA</button>
   </form>
@@ -237,7 +239,6 @@ new Chart(ctx, {
     }
   }
 });
-setTimeout(()=>{ if(location.hash==='' || location.hash==='#resumen') location.reload(); },30000);
 </script>
 {% endif %}
 {% endblock %}

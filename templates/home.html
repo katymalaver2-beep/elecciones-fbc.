@@ -9,7 +9,7 @@
     <div class="hero-steps">
       <div><strong>1</strong><span>Ingresa tu DNI</span></div>
       <div><strong>2</strong><span>Selecciona una lista</span></div>
-      <div><strong>3</strong><span>Confirma tu voto</span></div>
+      <div><strong>3</strong><span>Emite tu voto</span></div>
     </div>
 
     {% if request.query_params.get('msg') %}<div class="alert-box">{{ request.query_params.get('msg') }}</div>{% endif %}
@@ -46,7 +46,7 @@
       <ul>
         <li>Digita tu DNI completo de 8 dígitos.</li>
         <li>Marca solo una opción en la cédula.</li>
-        <li>Revisa tu elección antes de confirmar.</li>
+        <li>Revisa tu elección antes de presionar “Emitir voto”.</li>
       </ul>
     </div>
   </aside>

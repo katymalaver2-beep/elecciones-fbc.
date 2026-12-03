@@ -5,6 +5,7 @@
     <div class="pill-red">ACCESO RESTRINGIDO</div>
     <h1>Panel de administración</h1>
     <p class="hero-text">Ingreso exclusivo para el comité electoral o responsable del proceso.</p>
+    {% if request.query_params.get('changed') %}<div class="state-box success"><strong>Contraseña actualizada</strong><span>Ingresa ahora con tu nueva contraseña.</span></div>{% endif %}
     {% if request.query_params.get('error') %}<div class="alert-box">Contraseña incorrecta.</div>{% endif %}
     <form method="post" action="/admin/login" class="stack-form">
       <div class="field"><label>Contraseña</label><input type="password" name="password" required autofocus></div>
