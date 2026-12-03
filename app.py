@@ -55,9 +55,9 @@ class Setting(Base):
 class Student(Base):
     __tablename__ = "students"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    # El DNI es el identificador de acceso del elector. Grado y sección se mantienen
-    # como campos opcionales para reportes administrativos, pero nunca se muestran
-    # ni se usan para identificar al estudiante en la pantalla pública.
+    # El DNI o código de estudiante es el identificador de acceso del elector.
+    # Grado y sección se mantienen como campos opcionales para reportes administrativos,
+    # pero nunca se muestran ni se usan para identificar al estudiante públicamente.
     dni: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     grade: Mapped[str] = mapped_column(String(20), nullable=False, default="", index=True)
     section: Mapped[str] = mapped_column(String(20), nullable=False, default="", index=True)
@@ -134,7 +134,14 @@ def natural_number_key(value):
 
 
 def normalize_dni(value: str) -> str:
+    # Conserva solo dígitos para tolerar celdas Excel numéricas o texto con espacios.
     return "".join(ch for ch in str(value or "").strip() if ch.isdigit())
+
+
+def valid_student_identifier(value: str) -> bool:
+    # El padrón institucional contiene DNI peruanos de 8 dígitos y códigos de
+    # estudiante de 14 dígitos. No se admiten otras longitudes por seguridad.
+    return len(value) in (8, 14)
 
 
 def ensure_student_dni_schema():
@@ -236,8 +243,8 @@ def identify(request: Request, dni: str = Form(...)):
         return RedirectResponse("/?msg=La+votación+está+cerrada", status_code=303)
 
     dni_clean = normalize_dni(dni)
-    if len(dni_clean) != 8:
-        return RedirectResponse("/?msg=Ingresa+un+DNI+válido+de+8+dígitos", status_code=303)
+    if not valid_student_identifier(dni_clean):
+        return RedirectResponse("/?msg=Ingresa+un+DNI+de+8+dígitos+o+un+código+de+estudiante+de+14+dígitos", status_code=303)
 
     with SessionLocal() as db:
         row = db.scalar(select(Student).where(Student.dni == dni_clean))
@@ -651,8 +658,8 @@ async def admin_roster_upload(request: Request, roster: UploadFile = File(...), 
                 grade = str(row.get("grado") or row.get("grade") or "").strip()
                 section = str(row.get("seccion") or row.get("sección") or row.get("section") or "").strip().upper()
                 if dni and name:
-                    if len(dni) != 8:
-                        raise ValueError(f"DNI inválido: {dni}")
+                    if not valid_student_identifier(dni):
+                        raise ValueError(f"Identificador inválido: {dni}")
                     records.append((dni, name, grade, section))
         elif filename.lower().endswith(".xlsx"):
             from openpyxl import load_workbook
@@ -681,13 +688,13 @@ async def admin_roster_upload(request: Request, roster: UploadFile = File(...), 
                 grade = str(row[gi] or "").strip() if gi is not None and gi < len(row) else ""
                 section = str(row[si] or "").strip().upper() if si is not None and si < len(row) else ""
                 if dni and name:
-                    if len(dni) != 8:
-                        raise ValueError(f"DNI inválido: {dni}")
+                    if not valid_student_identifier(dni):
+                        raise ValueError(f"Identificador inválido: {dni}")
                     records.append((dni, name, grade, section))
         else:
             return RedirectResponse("/admin?msg=Solo+se+admite+CSV+o+XLSX#padron", status_code=303)
     except Exception as exc:
-        return RedirectResponse("/admin?msg=No+se+pudo+leer+el+archivo.+Verifica+que+incluya+DNI+y+apellidos_nombres#padron", status_code=303)
+        return RedirectResponse("/admin?msg=No+se+pudo+leer+el+archivo.+Verifica+columnas+y+que+el+identificador+tenga+8+o+14+dígitos#padron", status_code=303)
 
     if not records:
         return RedirectResponse("/admin?msg=No+se+encontraron+estudiantes+válidos#padron", status_code=303)
