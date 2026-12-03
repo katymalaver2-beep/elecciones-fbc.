@@ -4,7 +4,9 @@ import csv
 import hashlib
 import io
 import os
+import hmac
 from datetime import datetime
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from typing import Optional
 
@@ -93,13 +95,32 @@ app.add_middleware(
     secret_key=os.environ.get("ELECCIONES_SECRET", "fbc-local-secret-cambiar-en-produccion"),
     same_site="lax",
     https_only=os.environ.get("RENDER", "").lower() == "true",
+    max_age=60 * 60 * 4,
 )
+
+
+@app.middleware("http")
+async def prevent_sensitive_cache(request: Request, call_next):
+    """Evita datos obsoletos y que el navegador recupere pantallas privadas con Atrás."""
+    response = await call_next(request)
+    path = request.url.path
+    if path == "/" or path == "/identify" or path.startswith("/vote") or path.startswith("/admin"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+    return response
+
+
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 
 
+LIMA_TZ = ZoneInfo("America/Lima")
+
+
 def now_dt():
-    return datetime.now()
+    # Se guarda hora local de Lima en las columnas DateTime existentes (sin zona).
+    return datetime.now(LIMA_TZ).replace(tzinfo=None)
 
 
 def natural_number_key(value):
@@ -313,7 +334,9 @@ def admin_login_page(request: Request):
 
 @app.post("/admin/login")
 def admin_login(request: Request, password: str = Form(...)):
-    if password_hash(password) == setting("admin_password_hash"):
+    stored_hash = setting("admin_password_hash")
+    if stored_hash and hmac.compare_digest(password_hash(password), stored_hash):
+        request.session.clear()
         request.session["admin"] = True
         return RedirectResponse("/admin", status_code=303)
     return RedirectResponse("/admin/login?error=1", status_code=303)
@@ -343,8 +366,9 @@ def dashboard_data():
             .order_by(Student.grade, Student.section)
         ).all()
 
+        # Resultados: conserva todas las listas registradas, incluso si luego quedan inactivas.
         candidates = db.scalars(
-            select(Candidate).where(Candidate.active == 1).order_by(Candidate.list_number, Candidate.id)
+            select(Candidate).order_by(Candidate.list_number, Candidate.id)
         ).all()
         candidates.sort(key=lambda c: (natural_number_key(c.list_number), c.id))
         vote_counts = dict(db.execute(
@@ -441,7 +465,12 @@ def admin_settings(
 
 
 @app.post("/admin/password")
-def admin_password(request: Request, current_password: str = Form(...), new_password: str = Form(...)):
+def admin_password(
+    request: Request,
+    current_password: str = Form(...),
+    new_password: str = Form(...),
+    confirm_password: str = Form(...),
+):
     if not admin_required(request):
         return RedirectResponse("/admin/login", status_code=303)
 
@@ -453,41 +482,53 @@ def admin_password(request: Request, current_password: str = Form(...), new_pass
             "/admin?msg=La+nueva+contraseña+debe+tener+al+menos+8+caracteres#configuracion",
             status_code=303,
         )
-    if current_hash == new_hash:
+    if new_password != confirm_password:
+        return RedirectResponse(
+            "/admin?msg=La+confirmación+no+coincide+con+la+nueva+contraseña#configuracion",
+            status_code=303,
+        )
+    if hmac.compare_digest(current_hash, new_hash):
         return RedirectResponse(
             "/admin?msg=La+nueva+contraseña+debe+ser+distinta+a+la+actual#configuracion",
             status_code=303,
         )
 
-    # Verifica y actualiza la contraseña en una sola transacción.
     with SessionLocal.begin() as db:
         row = db.get(Setting, "admin_password_hash")
-        if not row or row.value != current_hash:
+        if not row or not hmac.compare_digest(row.value, current_hash):
             return RedirectResponse(
                 "/admin?msg=Contraseña+actual+incorrecta#configuracion",
                 status_code=303,
             )
         row.value = new_hash
 
-    # Vuelve a leer desde la base para comprobar que el cambio quedó persistido.
     with SessionLocal() as db:
         saved = db.get(Setting, "admin_password_hash")
-        if not saved or saved.value != new_hash:
+        if not saved or not hmac.compare_digest(saved.value, new_hash):
             return RedirectResponse(
                 "/admin?msg=No+se+pudo+confirmar+el+cambio+de+contraseña#configuracion",
                 status_code=303,
             )
 
-    # Cierra la sesión actual. La siguiente entrada debe hacerse con la contraseña nueva.
     request.session.clear()
-    return RedirectResponse("/admin/login", status_code=303)
+    return RedirectResponse("/admin/login?changed=1", status_code=303)
 
 
 @app.post("/admin/toggle-election")
 def admin_toggle_election(request: Request, action: str = Form(...)):
     if not admin_required(request):
         return RedirectResponse("/admin/login", status_code=303)
-    set_setting("election_open", "1" if action == "open" else "0")
+    if action == "open":
+        with SessionLocal() as db:
+            total_students = db.scalar(select(func.count(Student.id))) or 0
+            active_candidates = db.scalar(select(func.count(Candidate.id)).where(Candidate.active == 1)) or 0
+        if total_students == 0:
+            return RedirectResponse("/admin?msg=No+se+puede+abrir+la+votación+sin+padrón#resumen", status_code=303)
+        if active_candidates == 0:
+            return RedirectResponse("/admin?msg=No+se+puede+abrir+la+votación+sin+listas+activas#resumen", status_code=303)
+        set_setting("election_open", "1")
+    else:
+        set_setting("election_open", "0")
     return RedirectResponse("/admin", status_code=303)
 
 
@@ -501,6 +542,21 @@ async def admin_candidate_add(
 ):
     if not admin_required(request):
         return RedirectResponse("/admin/login", status_code=303)
+    if setting("election_open") == "1":
+        return RedirectResponse("/admin?msg=Cierra+la+votación+antes+de+modificar+las+listas#candidatos", status_code=303)
+
+    list_number = list_number.strip()
+    list_name = list_name.strip()
+    candidate_name = candidate_name.strip()
+    if not list_number or not list_name or not candidate_name:
+        return RedirectResponse("/admin?msg=Completa+todos+los+datos+de+la+lista#candidatos", status_code=303)
+    with SessionLocal() as db:
+        total_votes = db.scalar(select(func.count(Vote.id))) or 0
+        duplicate = db.scalar(select(Candidate.id).where(Candidate.list_number == list_number))
+    if total_votes:
+        return RedirectResponse("/admin?msg=No+se+pueden+agregar+listas+después+de+registrar+votos.+Reinicia+el+simulacro+si+necesitas+cambiar+la+cédula#candidatos", status_code=303)
+    if duplicate:
+        return RedirectResponse("/admin?msg=Ya+existe+una+lista+con+ese+número#candidatos", status_code=303)
 
     symbol_data = None
     symbol_mime = None
@@ -515,9 +571,9 @@ async def admin_candidate_add(
 
     with SessionLocal.begin() as db:
         db.add(Candidate(
-            list_number=list_number.strip(),
-            list_name=list_name.strip(),
-            candidate_name=candidate_name.strip(),
+            list_number=list_number,
+            list_name=list_name,
+            candidate_name=candidate_name,
             symbol_data=symbol_data,
             symbol_mime=symbol_mime,
             created_at=now_dt(),
@@ -531,7 +587,12 @@ async def admin_candidate_add(
 def admin_candidate_toggle(candidate_id: int, request: Request):
     if not admin_required(request):
         return RedirectResponse("/admin/login", status_code=303)
+    if setting("election_open") == "1":
+        return RedirectResponse("/admin?msg=Cierra+la+votación+antes+de+activar+o+desactivar+listas#candidatos", status_code=303)
     with SessionLocal.begin() as db:
+        total_votes = db.scalar(select(func.count(Vote.id))) or 0
+        if total_votes:
+            return RedirectResponse("/admin?msg=No+se+puede+cambiar+la+cédula+después+de+registrar+votos#candidatos", status_code=303)
         row = db.get(Candidate, candidate_id)
         if row:
             row.active = 0 if row.active else 1
@@ -542,6 +603,8 @@ def admin_candidate_toggle(candidate_id: int, request: Request):
 def admin_candidate_protect(candidate_id: int, request: Request):
     if not admin_required(request):
         return RedirectResponse("/admin/login", status_code=303)
+    if setting("election_open") == "1":
+        return RedirectResponse("/admin?msg=Cierra+la+votación+antes+de+administrar+las+listas#candidatos", status_code=303)
     with SessionLocal.begin() as db:
         row = db.get(Candidate, candidate_id)
         if row:
@@ -561,9 +624,9 @@ def admin_candidate_delete(candidate_id: int, request: Request):
             return RedirectResponse("/admin#candidatos", status_code=303)
         if row.protected:
             return RedirectResponse("/admin?msg=Primero+desprotege+la+lista+para+poder+eliminarla#candidatos", status_code=303)
-        vote_count = db.scalar(select(func.count(Vote.id)).where(Vote.candidate_id == candidate_id)) or 0
-        if vote_count:
-            return RedirectResponse("/admin?msg=No+se+puede+eliminar+una+lista+que+ya+registra+votos.+Puedes+desactivarla#candidatos", status_code=303)
+        total_votes = db.scalar(select(func.count(Vote.id))) or 0
+        if total_votes:
+            return RedirectResponse("/admin?msg=No+se+pueden+eliminar+listas+después+de+registrar+votos#candidatos", status_code=303)
         db.delete(row)
     return RedirectResponse("/admin?msg=Lista+eliminada+correctamente#candidatos", status_code=303)
 
@@ -572,6 +635,8 @@ def admin_candidate_delete(candidate_id: int, request: Request):
 async def admin_roster_upload(request: Request, roster: UploadFile = File(...), mode: str = Form("append")):
     if not admin_required(request):
         return RedirectResponse("/admin/login", status_code=303)
+    if setting("election_open") == "1":
+        return RedirectResponse("/admin?msg=Cierra+la+votación+antes+de+modificar+el+padrón#padron", status_code=303)
     filename = roster.filename or ""
     data = await roster.read()
     records = []
@@ -655,6 +720,8 @@ async def admin_roster_upload(request: Request, roster: UploadFile = File(...), 
 def admin_reset(request: Request, confirmation: str = Form(...)):
     if not admin_required(request):
         return RedirectResponse("/admin/login", status_code=303)
+    if setting("election_open") == "1":
+        return RedirectResponse("/admin?msg=Cierra+la+votación+antes+de+reiniciar#reinicio", status_code=303)
     if confirmation.strip().upper() != "REINICIAR":
         return RedirectResponse("/admin?msg=Escribe+REINICIAR+para+confirmar#reinicio", status_code=303)
     with SessionLocal.begin() as db:
