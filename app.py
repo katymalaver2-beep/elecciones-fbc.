@@ -444,12 +444,43 @@ def admin_settings(
 def admin_password(request: Request, current_password: str = Form(...), new_password: str = Form(...)):
     if not admin_required(request):
         return RedirectResponse("/admin/login", status_code=303)
-    if password_hash(current_password) != setting("admin_password_hash"):
-        return RedirectResponse("/admin?msg=Contraseña+actual+incorrecta#configuracion", status_code=303)
+
+    current_hash = password_hash(current_password)
+    new_hash = password_hash(new_password)
+
     if len(new_password) < 8:
-        return RedirectResponse("/admin?msg=La+nueva+contraseña+debe+tener+al+menos+8+caracteres#configuracion", status_code=303)
-    set_setting("admin_password_hash", password_hash(new_password))
-    return RedirectResponse("/admin?msg=Contraseña+actualizada#configuracion", status_code=303)
+        return RedirectResponse(
+            "/admin?msg=La+nueva+contraseña+debe+tener+al+menos+8+caracteres#configuracion",
+            status_code=303,
+        )
+    if current_hash == new_hash:
+        return RedirectResponse(
+            "/admin?msg=La+nueva+contraseña+debe+ser+distinta+a+la+actual#configuracion",
+            status_code=303,
+        )
+
+    # Verifica y actualiza la contraseña en una sola transacción.
+    with SessionLocal.begin() as db:
+        row = db.get(Setting, "admin_password_hash")
+        if not row or row.value != current_hash:
+            return RedirectResponse(
+                "/admin?msg=Contraseña+actual+incorrecta#configuracion",
+                status_code=303,
+            )
+        row.value = new_hash
+
+    # Vuelve a leer desde la base para comprobar que el cambio quedó persistido.
+    with SessionLocal() as db:
+        saved = db.get(Setting, "admin_password_hash")
+        if not saved or saved.value != new_hash:
+            return RedirectResponse(
+                "/admin?msg=No+se+pudo+confirmar+el+cambio+de+contraseña#configuracion",
+                status_code=303,
+            )
+
+    # Cierra la sesión actual. La siguiente entrada debe hacerse con la contraseña nueva.
+    request.session.clear()
+    return RedirectResponse("/admin/login", status_code=303)
 
 
 @app.post("/admin/toggle-election")
